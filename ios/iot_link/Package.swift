@@ -26,6 +26,7 @@ let package = Package(
                 .process("PrivacyInfo.xcprivacy")
             ],
             linkerSettings: [
+                .linkedFramework("CoreBluetooth"),
                 .linkedFramework("CoreLocation"),
                 .linkedFramework("Network"),
                 .linkedFramework("NetworkExtension"),

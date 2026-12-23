@@ -109,3 +109,101 @@ class DeviceHttpException extends IotLinkException {
   @override
   String toString() => 'DeviceHttpException(${code.name}): $message';
 }
+
+/// Why a Bluetooth Low Energy operation failed.
+enum BleErrorCode {
+  /// The phone or platform can't do this, for example a phone without
+  /// Bluetooth Low Energy.
+  unsupported,
+
+  /// The user hasn't granted the Bluetooth permissions.
+  permissionDenied,
+
+  /// The app doesn't declare a permission the operation needs in its
+  /// `AndroidManifest.xml` or `Info.plist`.
+  permissionNotDeclared,
+
+  /// Bluetooth is turned off.
+  bluetoothOff,
+
+  /// Location services are off. Android needs them on to scan, except on
+  /// Android 12+ for apps that declare `BLUETOOTH_SCAN` with
+  /// `neverForLocation`.
+  locationServiceDisabled,
+
+  /// An argument was invalid, such as a malformed UUID or device ID.
+  invalidArgument,
+
+  /// Another operation of the same kind is already running, such as a second
+  /// attempt to connect to the same device.
+  busy,
+
+  /// The device isn't known. On iOS, scan for it before connecting.
+  deviceNotFound,
+
+  /// The connection couldn't be made.
+  connectionFailed,
+
+  /// The operation didn't finish in time.
+  timeout,
+
+  /// The device is disconnected, or disconnected during the operation.
+  disconnected,
+
+  /// The device has no such service or characteristic.
+  attributeNotFound,
+
+  /// The characteristic doesn't allow the operation, for example a write to
+  /// a read-only characteristic.
+  operationNotSupported,
+
+  /// The device rejected the operation. [IotLinkException.details] holds the
+  /// GATT status code when the platform reports one.
+  gattError,
+
+  /// Any other failure. See [IotLinkException.message] for details.
+  failed,
+}
+
+/// An error from `IotBle` or a `BleConnection`.
+class BleException extends IotLinkException {
+  /// Creates a Bluetooth error with a [code] and a [message].
+  const BleException(this.code, super.message, {super.details});
+
+  /// The kind of failure, for handling specific cases in code.
+  final BleErrorCode code;
+
+  @override
+  String toString() => 'BleException(${code.name}): $message';
+}
+
+/// Why a device refused Wi-Fi credentials sent with `ImprovProvisioner`.
+enum ImprovErrorCode {
+  /// The device couldn't read the command.
+  invalidPacket,
+
+  /// The device doesn't know the command.
+  unknownCommand,
+
+  /// The device couldn't join the Wi-Fi network: the name or password is
+  /// wrong, or the network is out of range.
+  unableToConnect,
+
+  /// The device needs authorization first, usually a button press on it.
+  notAuthorized,
+
+  /// The device reported an error it didn't explain.
+  unknown,
+}
+
+/// An error reported by a device during Improv Wi-Fi provisioning.
+class ImprovException extends IotLinkException {
+  /// Creates an Improv error with a [code] and a [message].
+  const ImprovException(this.code, super.message, {super.details});
+
+  /// The kind of failure.
+  final ImprovErrorCode code;
+
+  @override
+  String toString() => 'ImprovException(${code.name}): $message';
+}

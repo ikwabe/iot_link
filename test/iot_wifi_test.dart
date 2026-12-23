@@ -3,9 +3,6 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iot_link/iot_link.dart';
 import 'package:iot_link/iot_link_platform_interface.dart';
-// WifiSessionData is for platform implementations, so it isn't exported by
-// the main library.
-import 'package:iot_link/src/wifi/wifi_models.dart' show WifiSessionData;
 
 class FakeIotLinkPlatform extends IotLinkPlatform {
   final List<String> calls = [];

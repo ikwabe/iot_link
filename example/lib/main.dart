@@ -4,12 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:iot_link/iot_link.dart';
 
+import 'ble_page.dart';
 import 'device_console.dart';
 import 'section.dart';
 
 void main() => runApp(const IotLinkExampleApp());
 
-/// Demonstrates joining a device's Wi-Fi hotspot and talking to it.
+/// Demonstrates talking to IoT devices over Wi-Fi and Bluetooth.
 class IotLinkExampleApp extends StatelessWidget {
   /// Creates the app.
   const IotLinkExampleApp({super.key});
@@ -19,7 +20,41 @@ class IotLinkExampleApp extends StatelessWidget {
     return MaterialApp(
       title: 'iot_link example',
       theme: ThemeData(colorSchemeSeed: Colors.teal),
-      home: const WifiPage(),
+      home: const HomePage(),
+    );
+  }
+}
+
+/// Switches between the Wi-Fi and Bluetooth pages.
+class HomePage extends StatefulWidget {
+  /// Creates the page.
+  const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int _tab = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: IndexedStack(
+        index: _tab,
+        children: const [WifiPage(), BlePage()],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (tab) => setState(() => _tab = tab),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.wifi), label: 'Wi-Fi'),
+          NavigationDestination(
+            icon: Icon(Icons.bluetooth),
+            label: 'Bluetooth',
+          ),
+        ],
+      ),
     );
   }
 }
@@ -162,7 +197,7 @@ class _WifiPageState extends State<WifiPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('iot_link'),
+        title: const Text('Wi-Fi'),
         actions: [
           IconButton(
             tooltip: 'Wi-Fi settings',

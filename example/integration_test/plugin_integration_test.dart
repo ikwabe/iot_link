@@ -8,7 +8,9 @@
 //   --dart-define=IOT_LINK_TEST_PASSWORD=<password>   (leave out if open)
 //   --dart-define=IOT_LINK_TEST_URL=http://<host>:<port>/<path>   (optional)
 //
-// and someone (or a script) to accept the system's join prompt.
+// and someone (or a script) to accept the system's join prompt. The Bluetooth
+// tests need no device nearby; grant the app Bluetooth permission first to
+// include the adapter-state test.
 
 import 'dart:io';
 
@@ -59,6 +61,40 @@ void main() {
 
   testWidgets('releasing an unknown session is harmless', (tester) async {
     await IotLinkPlatform.instance.releaseWifiSession(987654, forget: false);
+  });
+
+  group('Bluetooth', () {
+    final ble = IotBle.instance;
+    // An ID in the platform's format that nothing is connected to.
+    final unknownId = Platform.isIOS
+        ? '00000000-0000-0000-0000-000000000001'
+        : '00:11:22:33:44:55';
+
+    testWidgets('reports the permission', (tester) async {
+      expect(IotPermissionStatus.values, contains(await ble.checkPermission()));
+    });
+
+    testWidgets('reports the adapter state once permitted', (tester) async {
+      // On iOS, asking for the state first would show the permission prompt.
+      if (!(await ble.checkPermission()).isGranted) return;
+      expect(BleAdapterState.values, contains(await ble.adapterState()));
+    });
+
+    testWidgets('operations on an unconnected device fail cleanly', (
+      tester,
+    ) async {
+      await expectLater(
+        IotLinkPlatform.instance.readBleRssi(unknownId),
+        throwsA(
+          isA<BleException>().having(
+            (e) => e.code,
+            'code',
+            BleErrorCode.disconnected,
+          ),
+        ),
+      );
+      await IotLinkPlatform.instance.disconnectBle(unknownId);
+    });
   });
 
   testWidgets('joins a network, reaches it over HTTP, and leaves it', (

@@ -1,5 +1,8 @@
 package com.ikwabe.iot_link
 
+import android.content.Context
+import android.location.LocationManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.EventChannel
@@ -59,3 +62,14 @@ internal fun MethodCall.requireInt(key: String): Int =
 
 internal fun MethodCall.optionalBoolean(key: String, default: Boolean): Boolean =
     argument<Boolean>(key) ?: default
+
+/** Whether location services are on. Android needs them to share scan results. */
+internal fun isLocationServiceEnabled(context: Context): Boolean {
+    val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    return if (Build.VERSION.SDK_INT >= 28) {
+        manager.isLocationEnabled
+    } else {
+        manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+            manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+    }
+}

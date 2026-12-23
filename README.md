@@ -1,11 +1,14 @@
 # iot_link
 
-Connect Flutter apps to IoT devices over Wi-Fi. Join the hotspot a device
-broadcasts, send the app's traffic to it, and talk to it over local HTTP.
+Connect Flutter apps to IoT devices over Wi-Fi and Bluetooth Low Energy. Join
+the hotspot a device broadcasts and talk to it over local HTTP, or find it over
+Bluetooth and exchange data with it.
 
-This is how many devices are set up and controlled locally: air conditioners,
-smart plugs, cameras and sensors in "AP mode" or "SoftAP mode". `iot_link`
-covers the parts every such app has to get right on both platforms:
+These are the two ways most devices are set up and controlled locally: air
+conditioners, smart plugs, cameras and sensors. `iot_link` covers the parts
+every such app has to get right on both platforms.
+
+**Wi-Fi**
 
 - **Join the device's network** and get a session back. When you release
   the session, the phone returns to its normal connection.
@@ -18,9 +21,22 @@ covers the parts every such app has to get right on both platforms:
 - **Read the phone's Wi-Fi state**: the current network, permissions, and
   (on Android) nearby networks.
 
+**Bluetooth Low Energy**
+
+- **Ask for the right permissions** on Android 12 and later, older Android,
+  and iOS, and follow whether Bluetooth is on.
+- **Scan for devices** by service, name or manufacturer, with a timeout.
+- **Connect, read, write and get notifications**, one operation at a time in
+  the order you call them, with clear errors and a stream for lost
+  connections.
+- **Send values of any length**: larger packets on Android, and automatic
+  splitting of long writes.
+- **Give a new device your Wi-Fi network over Bluetooth** with the open
+  [Improv Wi-Fi](https://www.improv-wifi.com/) protocol.
+
 ## Platform support
 
-| Feature | Android | iOS |
+| Wi-Fi | Android | iOS |
 | --- | --- | --- |
 | Join a device's network (`connectToDevice`) | 7.0+ (API 24) | 15.0+ |
 | Route the app's traffic to the device | Yes (`routeTraffic`) | Automatic |
@@ -30,22 +46,68 @@ covers the parts every such app has to get right on both platforms:
 | Check whether Wi-Fi is on (`isWifiEnabled`) | Yes | No |
 | HTTP to the device (`DeviceHttpClient`) | Yes | Yes |
 
-Joining networks doesn't work in the iOS Simulator; use an iPhone.
+| Bluetooth Low Energy | Android | iOS |
+| --- | --- | --- |
+| Scan, connect, read, write, notifications | 7.0+ (API 24) | 15.0+ |
+| Larger packets (`requestMtu`) | Yes | Automatic |
+| Device ID | The MAC address, like `AA:BB:CC:DD:EE:FF` | A UUID the iPhone assigns, different on each phone |
+| Wi-Fi setup over Bluetooth (`ImprovProvisioner`) | Yes | Yes |
+
+The iOS Simulator can't join networks or use Bluetooth; use an iPhone. Use a
+real Android phone for Bluetooth too.
 
 ## Setup
 
 ### Android
 
-The plugin declares the network permissions it needs. Add location
-permissions to `android/app/src/main/AndroidManifest.xml` only if the app
-scans for networks or reads network names:
+The plugin declares the network permissions Wi-Fi needs. Add the rest to
+`android/app/src/main/AndroidManifest.xml`, depending on what the app uses.
+
+**Wi-Fi.** Location permissions, only if the app scans for networks or reads
+network names:
 
 ```xml
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 ```
 
+**Bluetooth.** The plugin doesn't declare these, so apps that use only Wi-Fi
+don't ask for Bluetooth access:
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Android 12 and later. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="31" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- Android 11 and earlier, which also need location to scan. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="30" />
+```
+
+`neverForLocation` tells Android that the app doesn't use scan results to work
+out where the phone is, so scanning on Android 12 and later doesn't need
+location permission. Android then leaves some beacons out of the results. If
+the app needs them, drop the flag and the `maxSdkVersion` on
+`ACCESS_FINE_LOCATION`: `requestPermission()` then asks for location as well.
+If the app also scans for Wi-Fi networks or reads their names, declare
+`ACCESS_FINE_LOCATION` once, without `maxSdkVersion`.
+
 ### iOS
+
+**Wi-Fi.**
 
 1. In Xcode, open the **Runner** target, go to **Signing & Capabilities**, and
    add the **Hotspot Configuration** and **Access Wi-Fi Information**
@@ -63,10 +125,20 @@ scans for networks or reads network names:
    <string>Shows the name of the Wi-Fi network you're on.</string>
    ```
 
+**Bluetooth.** Add this key to `ios/Runner/Info.plist`:
+
+```xml
+<key>NSBluetoothAlwaysUsageDescription</key>
+<string>Finds and connects to your devices nearby.</string>
+```
+
+iOS ends any app that uses Bluetooth without this key. `iot_link` checks for it
+first and throws a `BleException` with `permissionNotDeclared` instead.
+
 `DeviceHttpClient` uses `dart:io` sockets, so it doesn't need Android
 cleartext-traffic settings or iOS App Transport Security exceptions.
 
-## Usage
+## Wi-Fi
 
 ### Join a device and talk to it
 
@@ -215,31 +287,210 @@ final response = await device.send(
 Per-request headers replace default headers of the same name, ignoring case.
 Set `keepAlive: true` to reuse connections with devices that handle it.
 
+## Bluetooth Low Energy
+
+### Find a device and connect
+
+```dart
+import 'package:iot_link/iot_link.dart';
+
+Future<void> readBattery() async {
+  final ble = IotBle.instance;
+  if (!(await ble.requestPermission()).isGranted) return;
+  if (await ble.adapterState() != BleAdapterState.on) {
+    // Ask the user to turn on Bluetooth.
+    return;
+  }
+
+  BleScanResult? found;
+  await for (final result in ble.scan(namePrefix: 'Device-')) {
+    found = result;
+    break; // Leaving the loop stops the scan.
+  }
+  if (found == null) return; // Nothing within the scan's 10 seconds.
+
+  final connection = await ble.connect(found.deviceId);
+  try {
+    final level = await connection.read('180f', '2a19');
+    print('Battery: ${level.first}%');
+  } finally {
+    await connection.disconnect();
+  }
+}
+```
+
+`connect` discovers the device's services before it returns; see
+`connection.services`. Services and characteristics are named by UUID, as
+16-bit (`'180f'`), 32-bit or 128-bit values in any case.
+`normalizeBleUuid` turns them into the full lowercase form that
+`BleService.uuid` and `BleCharacteristic.uuid` use.
+
+Scan with `withServices` when you know the service your devices advertise.
+The phone then filters the results itself, which saves battery. `scan` emits
+each device once; pass `allowDuplicates: true` to follow signal strength.
+
+On iOS, asking for the Bluetooth state the first time shows the permission
+prompt, so call `requestPermission()` first, at a moment that makes sense to
+the user.
+
+### Read, write and get notifications
+
+```dart
+await connection.write(serviceUuid, characteristicUuid, [0x01, 0x02]);
+
+final subscription = connection
+    .subscribe(serviceUuid, statusUuid)
+    .listen((value) => print('Status: $value'));
+// Notifications stay on while anyone listens.
+await subscription.cancel();
+```
+
+Operations on a connection run one at a time, in the order you call them,
+because the devices and the phone's Bluetooth stack handle one at a time.
+Calls fail with `operationNotSupported` when the characteristic doesn't allow
+them, before anything is sent.
+
+### Send long values
+
+Android starts every connection with packets of 23 bytes, which carry 20 bytes
+of data. Ask for more after connecting:
+
+```dart
+await connection.requestMtu(517); // Returns the size in use, which may be lower.
+```
+
+iOS negotiates the size itself; there, `requestMtu` returns the current size.
+
+A `write` with response (the default) takes up to 512 bytes, and the phone
+splits it into packets. A write without response must fit in one packet,
+`connection.maxWriteLength` bytes. For longer values, `writeInChunks` sends a
+series of writes back to back, for devices that put the value together
+themselves:
+
+```dart
+await connection.writeInChunks(serviceUuid, characteristicUuid, firmwareBlock);
+```
+
+### Notice when the connection drops
+
+```dart
+connection.disconnected.then((reason) {
+  if (reason == BleDisconnectReason.lost) {
+    // The device turned off, restarted or went out of range.
+  }
+});
+```
+
+`connection.stateChanges` emits `BleConnectionState.disconnected` at the same
+moment. Once a connection has ended, its operations throw `disconnected` and its notification streams
+close; call `IotBle.instance.connect` again to reconnect.
+
+### Set up a device's Wi-Fi over Bluetooth
+
+Many devices join the user's Wi-Fi network after the app sends them its name
+and password over Bluetooth. `ImprovProvisioner` does this with the open
+[Improv Wi-Fi](https://www.improv-wifi.com/) protocol, which ESPHome, WLED and
+other ESP32 firmware support:
+
+```dart
+final ble = IotBle.instance;
+BleScanResult? found;
+await for (final result in ble.scan(
+  withServices: [ImprovProvisioner.serviceUuid],
+)) {
+  found = result;
+  break;
+}
+if (found == null) return;
+
+final connection = await ble.connect(found.deviceId);
+try {
+  final result = await ImprovProvisioner(connection).provision(
+    ssid: 'Home',
+    password: 'wifi-password',
+  );
+  if (result.urls.isNotEmpty) print('Finish setup at ${result.urls.first}');
+} on ImprovException catch (error) {
+  // unableToConnect usually means a wrong password.
+  showMessage(error.message);
+} finally {
+  await connection.disconnect();
+}
+```
+
+`provision` waits until the device has joined the network, for up to 60
+seconds by default. If the device needs authorization first, it waits for
+that too; ask the user to press the device's button.
+
+Devices with their own setup protocol need no special support: send what
+their documentation describes with `write` and `subscribe`.
+
+### Bluetooth errors
+
+Bluetooth calls throw a `BleException`, and `provision` can also throw an
+`ImprovException`. Both extend `IotLinkException` and have a `code`:
+
+| `BleErrorCode` | Meaning |
+| --- | --- |
+| `unsupported` | The phone has no Bluetooth Low Energy. |
+| `permissionDenied` | The user hasn't granted Bluetooth permission. |
+| `permissionNotDeclared` | A permission is missing from `AndroidManifest.xml`, or the usage description from `Info.plist`. |
+| `bluetoothOff` | Bluetooth is off, or was turned off during a scan. |
+| `locationServiceDisabled` | Location services are off; Android 11 and earlier need them to scan. |
+| `invalidArgument` | A bad UUID, device ID, value length or timeout. |
+| `busy` | Another attempt to connect to the same device is running. |
+| `deviceNotFound` | iOS doesn't know the device ID; scan for the device first. |
+| `connectionFailed` | The connection failed. Android often fails a first attempt with status 133; try again. |
+| `timeout` | The device didn't answer in time. |
+| `disconnected` | The device isn't connected, or disconnected during the call. |
+| `attributeNotFound` | The device has no such service or characteristic. |
+| `operationNotSupported` | The characteristic doesn't allow the operation, such as writing to a read-only value. |
+| `gattError` | The device refused the operation. On Android, `details` has the GATT status. |
+| `failed` | Anything else; see `message`. |
+
+| `ImprovErrorCode` | Meaning |
+| --- | --- |
+| `unableToConnect` | The device couldn't join the network: a wrong password, or the network is out of range. |
+| `notAuthorized` | The device needs authorization first, usually a button press. |
+| `invalidPacket`, `unknownCommand` | The device didn't understand the command; its firmware may use another Improv version. |
+| `unknown` | Another error; `details` has the device's code. |
+
 ## How it works
 
-**Android 10 and later** joins with `WifiNetworkSpecifier`. The connection
-belongs to the app: other apps don't use it, and it ends when the app's
-process does. Most phones can only be on one Wi-Fi network at a time, so they
-leave their normal Wi-Fi during the session and rejoin it afterwards.
+**Wi-Fi on Android 10 and later** joins with `WifiNetworkSpecifier`. The
+connection belongs to the app: other apps don't use it, and it ends when the
+app's process does. Most phones can only be on one Wi-Fi network at a time, so
+they leave their normal Wi-Fi during the session and rejoin it afterwards.
 
 With `routeTraffic` on (the default), the app's traffic goes to the device's
 network until the session ends. During that time, requests to the internet
 fail unless the device's network provides it, so release the session as soon
 as you're done.
 
-**Android 7 to 9** adds the network to the phone's saved networks, joins it,
-and removes it again when the session is released with `forget: true` (the
-default).
+**Wi-Fi on Android 7 to 9** adds the network to the phone's saved networks,
+joins it, and removes it again when the session is released with
+`forget: true` (the default).
 
-**iOS** joins with `NEHotspotConfiguration` and keeps the network until it is
-released with `forget: true`. With `iosJoinOnce: true`, iOS also removes it
-when the app stays in the background for more than 15 seconds, the phone
-sleeps, or the app quits. iOS sends traffic for the device's addresses over
-Wi-Fi on its own.
+**Wi-Fi on iOS** joins with `NEHotspotConfiguration` and keeps the network
+until it is released with `forget: true`. With `iosJoinOnce: true`, iOS also
+removes it when the app stays in the background for more than 15 seconds, the
+phone sleeps, or the app quits. iOS sends traffic for the device's addresses
+over Wi-Fi on its own.
 
 If the app is closed during a session, the network can stay saved on Android 9
 and earlier and on iOS. Call `IotWifi.instance.forgetNetwork(ssid)` when the
 app starts to clean up.
+
+**Bluetooth** uses `BluetoothGatt` over the LE transport on Android and
+CoreBluetooth on iOS, in the foreground. Each operation has 15 seconds to
+finish. Android lets an app start at most five scans in 30 seconds and ignores
+the rest. On iOS, `connect` works for devices the phone has seen before; scan
+first when it throws `deviceNotFound`.
+
+## Not included
+
+Bluetooth Classic, pairing, background Bluetooth, acting as a Bluetooth
+device, mDNS discovery, MQTT, and web or desktop platforms.
 
 ## Testing
 
@@ -255,9 +506,6 @@ class FakeIotLink extends IotLinkPlatform {
 setUp(() async {
   IotLinkPlatform.instance = FakeIotLink();
   await IotWifi.instance.resetForTesting();
+  await IotBle.instance.resetForTesting();
 });
 ```
-
-## Roadmap
-
-Bluetooth Low Energy support is planned for 0.2.0.

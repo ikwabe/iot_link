@@ -1,3 +1,22 @@
+## 0.2.0
+
+Adds Bluetooth Low Energy, for Android 7.0+ and iOS 15+.
+
+- `IotBle` checks and requests the Bluetooth permissions (Android 12+, older
+  Android, and iOS), reports whether Bluetooth is on, and scans for devices by
+  service, name prefix or manufacturer, with a timeout.
+- `IotBle.connect` returns a `BleConnection` with the device's services. It
+  reads, writes and subscribes to notifications, one operation at a time in
+  call order, and reports lost connections through `disconnected` and
+  `stateChanges`.
+- `BleConnection.requestMtu` asks Android for larger packets, and
+  `writeInChunks` splits long values into a series of writes.
+- `ImprovProvisioner` sends Wi-Fi credentials to a device over Bluetooth with
+  the open Improv Wi-Fi protocol.
+- Errors are `BleException` and `ImprovException`, each with a `code`.
+- The example app has a Bluetooth tab: a scanner, and a device page for
+  reading, writing, notifications and Improv setup.
+
 ## 0.1.0
 
 First release, for Android 7.0+ and iOS 15+.

@@ -7,7 +7,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.MacAddress
@@ -142,15 +141,7 @@ internal class WifiController(
         return list
     }
 
-    private fun isLocationServiceEnabled(): Boolean {
-        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        return if (Build.VERSION.SDK_INT >= 28) {
-            manager.isLocationEnabled
-        } else {
-            manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
-                manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-        }
-    }
+    private fun isLocationServiceEnabled(): Boolean = isLocationServiceEnabled(context)
 
     // endregion
 

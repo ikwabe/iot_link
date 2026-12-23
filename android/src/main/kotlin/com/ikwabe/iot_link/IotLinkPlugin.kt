@@ -11,7 +11,7 @@ import io.flutter.plugin.common.MethodChannel
  * Android side of iot_link.
  *
  * Method calls arrive on the `iot_link` channel as `<area>.<name>`, for
- * example `wifi.connect`. Errors go back to Dart as codes that match the Dart
+ * example `wifi.connect` or `ble.read`. Errors go back to Dart as codes that match the Dart
  * error enums, such as `joinFailed`.
  */
 class IotLinkPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware {
@@ -19,6 +19,8 @@ class IotLinkPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAw
     private var wifiEventChannel: EventChannel? = null
     private var permissions: PermissionHelper? = null
     private var wifi: WifiController? = null
+    private var bleEventChannel: EventChannel? = null
+    private var ble: BleController? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         val context = binding.applicationContext
@@ -26,11 +28,16 @@ class IotLinkPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAw
         val wifiEvents = EventEmitter()
         permissions = permissionHelper
         wifi = WifiController(context, permissionHelper, wifiEvents)
+        val bleEvents = EventEmitter()
+        ble = BleController(context, permissionHelper, bleEvents)
         channel = MethodChannel(binding.binaryMessenger, "iot_link").also {
             it.setMethodCallHandler(this)
         }
         wifiEventChannel = EventChannel(binding.binaryMessenger, "iot_link/wifi_events").also {
             it.setStreamHandler(wifiEvents)
+        }
+        bleEventChannel = EventChannel(binding.binaryMessenger, "iot_link/ble_events").also {
+            it.setStreamHandler(bleEvents)
         }
     }
 
@@ -41,6 +48,10 @@ class IotLinkPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAw
         wifiEventChannel = null
         wifi?.dispose()
         wifi = null
+        bleEventChannel?.setStreamHandler(null)
+        bleEventChannel = null
+        ble?.dispose()
+        ble = null
         permissions = null
     }
 
@@ -49,9 +60,12 @@ class IotLinkPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAw
         try {
             val method = call.method
             val wifi = this.wifi
+            val ble = this.ble
             when {
-                wifi == null -> reply.error("failed", "iot_link isn't attached to a Flutter engine.")
+                wifi == null || ble == null ->
+                    reply.error("failed", "iot_link isn't attached to a Flutter engine.")
                 method.startsWith("wifi.") -> wifi.handle(method.removePrefix("wifi."), call, reply)
+                method.startsWith("ble.") -> ble.handle(method.removePrefix("ble."), call, reply)
                 else -> reply.notImplemented()
             }
         } catch (e: IotError) {

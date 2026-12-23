@@ -1,6 +1,7 @@
 package com.ikwabe.iot_link
 
 import android.content.Context
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -14,7 +15,8 @@ internal class PermissionHelper(private val context: Context) :
 
     private var binding: ActivityPluginBinding? = null
     private var pending: PendingRequest? = null
-    private val declared: Set<String> by lazy { readDeclaredPermissions() }
+    private val packageInfo: PackageInfo by lazy { readPackageInfo() }
+    private val declared: Set<String> by lazy { packageInfo.requestedPermissions?.toSet() ?: emptySet() }
 
     fun attach(binding: ActivityPluginBinding) {
         this.binding = binding
@@ -30,6 +32,19 @@ internal class PermissionHelper(private val context: Context) :
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     fun isDeclared(permission: String): Boolean = permission in declared
+
+    /**
+     * Whether the app declares [permission] with
+     * `android:usesPermissionFlags="neverForLocation"` (Android 12+).
+     */
+    fun isNeverForLocation(permission: String): Boolean {
+        if (Build.VERSION.SDK_INT < 31) return false
+        val names = packageInfo.requestedPermissions ?: return false
+        val flags = packageInfo.requestedPermissionsFlags ?: return false
+        val index = names.indexOf(permission)
+        return index in flags.indices &&
+            flags[index] and PackageInfo.REQUESTED_PERMISSION_NEVER_FOR_LOCATION != 0
+    }
 
     /** Returns `granted` when every permission is granted, else `denied`. */
     fun check(permissions: List<String>): String =
@@ -81,9 +96,9 @@ internal class PermissionHelper(private val context: Context) :
         return true
     }
 
-    private fun readDeclaredPermissions(): Set<String> {
+    private fun readPackageInfo(): PackageInfo {
         val manager = context.packageManager
-        val info = if (Build.VERSION.SDK_INT >= 33) {
+        return if (Build.VERSION.SDK_INT >= 33) {
             manager.getPackageInfo(
                 context.packageName,
                 PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()),
@@ -92,7 +107,6 @@ internal class PermissionHelper(private val context: Context) :
             @Suppress("DEPRECATION")
             manager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
         }
-        return info.requestedPermissions?.toSet() ?: emptySet()
     }
 
     companion object {

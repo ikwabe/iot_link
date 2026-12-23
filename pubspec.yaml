@@ -1,14 +1,15 @@
 name: iot_link
 description: >-
-  Connect Flutter apps to IoT devices over Wi-Fi: join a device's own hotspot,
-  route the app's traffic to it, and talk to it over local HTTP.
-version: 0.1.0
+  Connect Flutter apps to IoT devices: join a device's Wi-Fi hotspot and talk
+  to it over local HTTP, or scan for and talk to Bluetooth Low Energy devices.
+version: 0.2.0
 repository: https://github.com/ikwabe/iot_link
 topics:
   - iot
   - wifi
+  - bluetooth
+  - ble
   - hotspot
-  - networking
 
 environment:
   sdk: ^3.12.0

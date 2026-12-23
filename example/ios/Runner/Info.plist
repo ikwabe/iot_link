@@ -26,6 +26,8 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Finds and connects to nearby IoT devices.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Talks to your device on the local network to set it up and control it.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

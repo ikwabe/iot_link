@@ -1,8 +1,26 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- iot_link: needed to scan for networks and to read Wi-Fi names.
-         Joining a device's network works without them. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- iot_link Wi-Fi: needed to scan for networks and to read Wi-Fi names.
+         Joining a device's network works without them. Bluetooth on
+         Android 11 and earlier needs ACCESS_FINE_LOCATION too. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- iot_link Bluetooth, Android 12 and later. neverForLocation promises
+         that the app doesn't use scan results to work out where the phone
+         is, so scanning doesn't need location permission. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="31" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- iot_link Bluetooth, Android 11 and earlier. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
 
     <application
         android:label="iot_link_example"
