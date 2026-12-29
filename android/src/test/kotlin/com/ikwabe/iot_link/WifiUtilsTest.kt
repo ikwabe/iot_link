@@ -44,9 +44,9 @@ internal class WifiUtilsTest {
 
     @Test
     fun ipv4FromLittleEndian_formatsDhcpInfoValues() {
-        // 192.168.127.1 stored little-endian, as DhcpInfo.gateway does.
-        val value = (1 shl 24) or (127 shl 16) or (168 shl 8) or 192
-        assertEquals("192.168.127.1", ipv4FromLittleEndian(value))
+        // 192.168.4.1 stored little-endian, as DhcpInfo.gateway does.
+        val value = (1 shl 24) or (4 shl 16) or (168 shl 8) or 192
+        assertEquals("192.168.4.1", ipv4FromLittleEndian(value))
         // 255.255.255.255 has the sign bit set.
         assertEquals("255.255.255.255", ipv4FromLittleEndian(-1))
     }

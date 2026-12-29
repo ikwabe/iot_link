@@ -4,7 +4,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'iot_link'
-  s.version          = '0.2.0'
+  s.version          = '0.3.0'
   s.summary          = 'Connect Flutter apps to IoT devices over Wi-Fi and Bluetooth Low Energy.'
   s.description      = <<-DESC
 Join an IoT device's own Wi-Fi hotspot and talk to it over local HTTP, or scan
