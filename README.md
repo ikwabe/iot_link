@@ -215,7 +215,8 @@ try {
 | --- | --- |
 | `unreachable` | No route to the device. Usually the phone isn't on its network. |
 | `connectionRefused` | Nothing is listening on that port. |
-| `timeout` | The device didn't answer in time (5 seconds by default). |
+| `connectTimeout` | Connecting took longer than `connectTimeout`. Nothing was sent, so it's safe to try again. |
+| `timeout` | The device was reached but didn't answer within `timeout` (5 seconds by default). |
 | `connectionFailed` | The connection dropped before a full response arrived. |
 | `badResponse` | The body isn't what was asked for, such as invalid JSON from `json()`. |
 
@@ -272,7 +273,8 @@ the previous results.
 final device = DeviceHttpClient(
   host: '192.168.4.1',
   port: 80,
-  timeout: const Duration(seconds: 8),
+  timeout: const Duration(seconds: 30), // The whole request.
+  connectTimeout: const Duration(seconds: 3), // Just connecting.
   retries: 2, // Off by default: many commands aren't safe to send twice.
   defaultHeaders: {'Content-Type': 'application/json', 'X-Api-Key': key},
 );
@@ -283,6 +285,12 @@ final response = await device.send(
   headers: {'Content-Type': 'application/octet-stream'},
 );
 ```
+
+`timeout` limits each attempt from connecting to the last byte of the answer.
+`connectTimeout` limits only connecting, which takes milliseconds on a local
+network. A short `connectTimeout` with a longer `timeout` reports an
+unreachable device quickly and still waits for slow answers, such as a Wi-Fi
+scan. Both can also be set for a single request.
 
 Per-request headers replace default headers of the same name, ignoring case.
 Set `keepAlive: true` to reuse connections with devices that handle it.

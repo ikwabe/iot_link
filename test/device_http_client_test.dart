@@ -21,6 +21,13 @@ class _Drop extends _Reply {}
 /// Never answers.
 class _Hang extends _Reply {}
 
+/// Sends [reply] after [delay].
+class _Delay extends _Reply {
+  _Delay(this.delay, this.reply);
+  final Duration delay;
+  final _Respond reply;
+}
+
 /// A bare-bones HTTP server that records each request exactly as received,
 /// so tests can check header case and framing byte for byte.
 class _RawServer {
@@ -31,11 +38,26 @@ class _RawServer {
   static Future<_RawServer> start(
     _Reply Function(int index) handler, {
     bool closeAfterResponse = true,
-  }) async => _RawServer._(
-    await ServerSocket.bind(InternetAddress.loopbackIPv4, 0),
-    handler,
-    closeAfterResponse,
-  );
+  }) async {
+    final server = _RawServer._(
+      await ServerSocket.bind(InternetAddress.loopbackIPv4, 0),
+      handler,
+      closeAfterResponse,
+    );
+    _running.add(server);
+    return server;
+  }
+
+  static final List<_RawServer> _running = [];
+
+  /// Stops every server started by the current test.
+  static Future<void> stopAll() async {
+    final servers = List.of(_running);
+    _running.clear();
+    for (final server in servers) {
+      await server.stop();
+    }
+  }
 
   final ServerSocket _server;
   final _Reply Function(int index) _handler;
@@ -72,19 +94,10 @@ class _RawServer {
           requests.add(latin1.decode(buffer.sublist(0, total)));
           buffer.removeRange(0, total);
           switch (_handler(requests.length - 1)) {
-            case _Respond(:final status, :final body, :final reason):
-              final bytes = utf8.encode(body);
-              socket.add(
-                latin1.encode(
-                  'HTTP/1.1 $status $reason\r\n'
-                  'Content-Type: application/json\r\n'
-                  'Content-Length: ${bytes.length}\r\n'
-                  '${_closeAfterResponse ? 'Connection: close\r\n' : ''}'
-                  '\r\n',
-                ),
-              );
-              socket.add(bytes);
-              if (_closeAfterResponse) unawaited(socket.close());
+            case final _Respond reply:
+              _respond(socket, reply);
+            case _Delay(:final delay, :final reply):
+              Timer(delay, () => _respond(socket, reply));
             case _Drop():
               socket.destroy();
               return;
@@ -98,6 +111,25 @@ class _RawServer {
     );
   }
 
+  void _respond(Socket socket, _Respond reply) {
+    final bytes = utf8.encode(reply.body);
+    try {
+      socket.add(
+        latin1.encode(
+          'HTTP/1.1 ${reply.status} ${reply.reason}\r\n'
+          'Content-Type: application/json\r\n'
+          'Content-Length: ${bytes.length}\r\n'
+          '${_closeAfterResponse ? 'Connection: close\r\n' : ''}'
+          '\r\n',
+        ),
+      );
+      socket.add(bytes);
+      if (_closeAfterResponse) unawaited(socket.close());
+    } on StateError {
+      // The client gave up and the socket is gone.
+    }
+  }
+
   Future<void> stop() async {
     for (final socket in _sockets) {
       socket.destroy();
@@ -109,10 +141,43 @@ class _RawServer {
 Matcher _httpError(DeviceHttpErrorCode code) =>
     isA<DeviceHttpException>().having((e) => e.code, 'code', code);
 
+/// An [HttpClient] whose connecting step is scripted: [onOpen] decides what
+/// `openUrl` does. Installed with [HttpOverrides] by [_withClient].
+class _ScriptedClient implements HttpClient {
+  _ScriptedClient(this.onOpen);
+
+  final Future<HttpClientRequest> Function() onOpen;
+
+  @override
+  Duration idleTimeout = const Duration(seconds: 15);
+
+  @override
+  Duration? connectionTimeout;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) => onOpen();
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Runs [body] with every new [HttpClient] being [client].
+Future<void> _withClient(
+  _ScriptedClient client,
+  Future<void> Function() body,
+) => HttpOverrides.runZoned(body, createHttpClient: (_) => client);
+
+/// A client that never manages to connect.
+_ScriptedClient _neverConnects() =>
+    _ScriptedClient(() => Completer<HttpClientRequest>().future);
+
 void main() {
   late _RawServer server;
 
-  tearDown(() => server.stop());
+  tearDown(_RawServer.stopAll);
 
   test(
     'POST keeps header case, sends Host and Content-Length, and the JSON body',
@@ -311,6 +376,120 @@ void main() {
 
     expect(server.requests, hasLength(2));
     expect(server.connections, 1);
+  });
+
+  test('connectTimeout leaves the rest of timeout for a slow answer', () async {
+    server = await _RawServer.start(
+      (_) => _Delay(
+        const Duration(milliseconds: 400),
+        _Respond(200, '{"ok":true}'),
+      ),
+    );
+    final client = DeviceHttpClient(
+      host: '127.0.0.1',
+      port: server.port,
+      timeout: const Duration(seconds: 5),
+      connectTimeout: const Duration(milliseconds: 100),
+    );
+
+    final response = await client.get('/slow');
+
+    expect(response.statusCode, 200);
+    expect(response.jsonMap(), {'ok': true});
+  });
+
+  test('a device that connects but never answers fails with timeout', () async {
+    server = await _RawServer.start((_) => _Hang());
+    final client = DeviceHttpClient(
+      host: '127.0.0.1',
+      port: server.port,
+      timeout: const Duration(milliseconds: 300),
+      connectTimeout: const Duration(milliseconds: 100),
+    );
+
+    await expectLater(
+      client.get('/x'),
+      throwsA(_httpError(DeviceHttpErrorCode.timeout)),
+    );
+  });
+
+  test('a connection that takes too long fails with connectTimeout', () async {
+    final scripted = _neverConnects();
+    await _withClient(scripted, () async {
+      final client = DeviceHttpClient(
+        host: '192.168.4.1',
+        timeout: const Duration(seconds: 10),
+        connectTimeout: const Duration(milliseconds: 100),
+      );
+      final stopwatch = Stopwatch()..start();
+
+      await expectLater(
+        client.get('/x'),
+        throwsA(_httpError(DeviceHttpErrorCode.connectTimeout)),
+      );
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 3)));
+      expect(scripted.connectionTimeout, const Duration(milliseconds: 100));
+    });
+  });
+
+  test('connectTimeout can be set for one request', () async {
+    final scripted = _neverConnects();
+    await _withClient(scripted, () async {
+      final client = DeviceHttpClient(
+        host: '192.168.4.1',
+        timeout: const Duration(seconds: 10),
+      );
+      final stopwatch = Stopwatch()..start();
+
+      await expectLater(
+        client.post(
+          '/x',
+          json: {},
+          connectTimeout: const Duration(milliseconds: 100),
+        ),
+        throwsA(_httpError(DeviceHttpErrorCode.connectTimeout)),
+      );
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 3)));
+    });
+  });
+
+  test('connecting never takes longer than timeout', () async {
+    final scripted = _neverConnects();
+    await _withClient(scripted, () async {
+      final client = DeviceHttpClient(
+        host: '192.168.4.1',
+        timeout: const Duration(milliseconds: 150),
+        connectTimeout: const Duration(seconds: 10),
+      );
+
+      await expectLater(
+        client.get('/x'),
+        throwsA(_httpError(DeviceHttpErrorCode.connectTimeout)),
+      );
+      expect(scripted.connectionTimeout, const Duration(milliseconds: 150));
+    });
+  });
+
+  test('HttpClient connection timeouts count as connectTimeout', () async {
+    final scripted = _ScriptedClient(
+      () => Future<HttpClientRequest>.error(
+        const SocketException(
+          'HTTP connection timed out after 0:00:00.100000, '
+          'host: 192.168.4.1, port: 80',
+        ),
+      ),
+    );
+    await _withClient(scripted, () async {
+      final client = DeviceHttpClient(
+        host: '192.168.4.1',
+        connectTimeout: const Duration(milliseconds: 100),
+      );
+
+      await expectLater(
+        client.get('/x'),
+        throwsA(_httpError(DeviceHttpErrorCode.connectTimeout)),
+      );
+    });
   });
 
   test('rejects json and body together, and use after close', () async {

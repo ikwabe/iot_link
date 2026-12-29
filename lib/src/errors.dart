@@ -79,7 +79,12 @@ enum DeviceHttpErrorCode {
   /// nothing is listening on that port.
   connectionRefused,
 
-  /// The device didn't answer in time.
+  /// Connecting took longer than the client's `connectTimeout` (or its
+  /// `timeout`, when no connection limit is set). Nothing was sent, so the
+  /// request is safe to send again.
+  connectTimeout,
+
+  /// The connection was made, but the device didn't answer in time.
   timeout,
 
   /// The connection failed or was closed before a full response arrived.

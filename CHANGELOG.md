@@ -1,3 +1,13 @@
+## 0.3.0
+
+- `DeviceHttpClient` takes a `connectTimeout`, for every request or just one.
+  It limits only connecting, so an unreachable device fails quickly while a
+  slow answer still gets the whole `timeout`.
+- A slow connection now fails with the new `DeviceHttpErrorCode.connectTimeout`
+  instead of `timeout`. Nothing was sent in that case, so the request is safe
+  to send again. `timeout` now means the device was reached but didn't answer
+  in time.
+
 ## 0.2.0
 
 Adds Bluetooth Low Energy, for Android 7.0+ and iOS 15+.

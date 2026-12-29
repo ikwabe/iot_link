@@ -33,7 +33,9 @@ class DeviceHttpClient {
   /// [port].
   ///
   /// [timeout] bounds each attempt, from connecting to reading the whole
-  /// response. Failed attempts are retried [retries] times, waiting
+  /// response. [connectTimeout] bounds only the connecting part, so a device
+  /// that is out of reach fails quickly while a slow answer still gets the
+  /// whole [timeout]. Failed attempts are retried [retries] times, waiting
   /// [retryDelay] in between. Retries are off by default because many device
   /// commands aren't safe to send twice.
   ///
@@ -43,6 +45,7 @@ class DeviceHttpClient {
     required this.host,
     this.port = 80,
     this.timeout = const Duration(seconds: 5),
+    this.connectTimeout,
     this.retries = 0,
     this.retryDelay = const Duration(milliseconds: 300),
     Map<String, String>? defaultHeaders,
@@ -61,8 +64,18 @@ class DeviceHttpClient {
   /// The device's HTTP port.
   final int port;
 
-  /// The longest a single attempt may take.
+  /// The longest a single attempt may take, from connecting to reading the
+  /// whole response.
   final Duration timeout;
+
+  /// The longest connecting may take, within [timeout]. When null,
+  /// connecting may use all of [timeout].
+  ///
+  /// Connecting to a device on the local network usually takes milliseconds.
+  /// A short limit here reports an unreachable device quickly, while a longer
+  /// [timeout] leaves time for slow answers, such as a Wi-Fi scan. When it
+  /// runs out, the request fails with [DeviceHttpErrorCode.connectTimeout].
+  final Duration? connectTimeout;
 
   /// How many times a failed attempt is repeated. Responses with an HTTP
   /// error status are not retried.
@@ -94,7 +107,15 @@ class DeviceHttpClient {
     Map<String, String>? query,
     Map<String, String>? headers,
     Duration? timeout,
-  }) => send('GET', path, query: query, headers: headers, timeout: timeout);
+    Duration? connectTimeout,
+  }) => send(
+    'GET',
+    path,
+    query: query,
+    headers: headers,
+    timeout: timeout,
+    connectTimeout: connectTimeout,
+  );
 
   /// Sends a POST request. Pass either [json] (encoded as UTF-8 JSON) or raw
   /// [body] bytes.
@@ -105,6 +126,7 @@ class DeviceHttpClient {
     Map<String, String>? query,
     Map<String, String>? headers,
     Duration? timeout,
+    Duration? connectTimeout,
   }) => send(
     'POST',
     path,
@@ -113,6 +135,7 @@ class DeviceHttpClient {
     query: query,
     headers: headers,
     timeout: timeout,
+    connectTimeout: connectTimeout,
   );
 
   /// Sends a PUT request. Pass either [json] or raw [body] bytes.
@@ -123,6 +146,7 @@ class DeviceHttpClient {
     Map<String, String>? query,
     Map<String, String>? headers,
     Duration? timeout,
+    Duration? connectTimeout,
   }) => send(
     'PUT',
     path,
@@ -131,6 +155,7 @@ class DeviceHttpClient {
     query: query,
     headers: headers,
     timeout: timeout,
+    connectTimeout: connectTimeout,
   );
 
   /// Sends a DELETE request.
@@ -139,13 +164,22 @@ class DeviceHttpClient {
     Map<String, String>? query,
     Map<String, String>? headers,
     Duration? timeout,
-  }) => send('DELETE', path, query: query, headers: headers, timeout: timeout);
+    Duration? connectTimeout,
+  }) => send(
+    'DELETE',
+    path,
+    query: query,
+    headers: headers,
+    timeout: timeout,
+    connectTimeout: connectTimeout,
+  );
 
   /// Sends a request with any HTTP [method].
   ///
   /// [path] may include a query string; [query] parameters are added to it.
-  /// Pass either [json] or [body], not both. [timeout] overrides the
-  /// client's [DeviceHttpClient.timeout] for this request.
+  /// Pass either [json] or [body], not both. [timeout] and [connectTimeout]
+  /// override the client's [DeviceHttpClient.timeout] and
+  /// [DeviceHttpClient.connectTimeout] for this request.
   Future<DeviceResponse> send(
     String method,
     String path, {
@@ -154,6 +188,7 @@ class DeviceHttpClient {
     Map<String, String>? query,
     Map<String, String>? headers,
     Duration? timeout,
+    Duration? connectTimeout,
   }) async {
     if (_closed) throw StateError('This DeviceHttpClient has been closed.');
     if (json != null && body != null) {
@@ -166,6 +201,11 @@ class DeviceHttpClient {
         : null;
     final uri = _uri(path, query);
     final limit = timeout ?? this.timeout;
+    final connectLimit = connectTimeout ?? this.connectTimeout;
+    // Connecting is part of the attempt, so it never gets longer than that.
+    final connectWithin = connectLimit == null || connectLimit > limit
+        ? limit
+        : connectLimit;
 
     var attempt = 0;
     while (true) {
@@ -176,6 +216,7 @@ class DeviceHttpClient {
           bytes,
           headers,
           limit,
+          connectWithin,
         );
       } on DeviceHttpException catch (error) {
         final retriable = error.code != DeviceHttpErrorCode.badResponse;
@@ -203,9 +244,10 @@ class DeviceHttpClient {
     Uint8List? bytes,
     Map<String, String>? headers,
     Duration limit,
+    Duration connectLimit,
   ) async {
     final client = keepAlive ? (_sharedClient ??= _newClient()) : _newClient();
-    client.connectionTimeout = limit;
+    client.connectionTimeout = connectLimit;
     final stopwatch = Stopwatch()..start();
     Duration remaining() {
       final left = limit - stopwatch.elapsed;
@@ -213,8 +255,12 @@ class DeviceHttpClient {
     }
 
     HttpClientRequest? request;
+    // openUrl completes once the connection is made (at once when a kept-alive
+    // connection is reused). Failures before that mean nothing was sent.
+    var connected = false;
     try {
-      request = await client.openUrl(method, uri).timeout(remaining());
+      request = await client.openUrl(method, uri).timeout(connectLimit);
+      connected = true;
       _writeHeaders(request, headers, bytes);
       if (bytes != null && bytes.isNotEmpty) request.add(bytes);
       final response = await request.close().timeout(remaining());
@@ -231,13 +277,18 @@ class DeviceHttpClient {
       );
     } on TimeoutException {
       request?.abort();
+      if (!connected) throw _connectTimeoutError(connectLimit);
       throw DeviceHttpException(
         DeviceHttpErrorCode.timeout,
         "The device at $_hostHeader didn't answer within "
         '${limit.inMilliseconds} ms.',
       );
     } on SocketException catch (error) {
-      throw _socketError(error);
+      throw _socketError(
+        error,
+        connected: connected,
+        connectLimit: connectLimit,
+      );
     } on HttpException catch (error) {
       throw DeviceHttpException(
         DeviceHttpErrorCode.connectionFailed,
@@ -299,7 +350,21 @@ class DeviceHttpClient {
     return port == 80 ? name : '$name:$port';
   }
 
-  DeviceHttpException _socketError(SocketException error) {
+  DeviceHttpException _connectTimeoutError(
+    Duration limit, [
+    SocketException? details,
+  ]) => DeviceHttpException(
+    DeviceHttpErrorCode.connectTimeout,
+    "Couldn't connect to the device at $_hostHeader within "
+    "${limit.inMilliseconds} ms. Is the phone connected to the device's Wi-Fi?",
+    details: details,
+  );
+
+  DeviceHttpException _socketError(
+    SocketException error, {
+    required bool connected,
+    required Duration connectLimit,
+  }) {
     const refused = {61, 111, 10061};
     const unreachable = {51, 65, 101, 113, 10051, 10065};
     const timedOut = {60, 110, 10060};
@@ -321,6 +386,8 @@ class DeviceHttpClient {
     }
     if ((code != null && timedOut.contains(code)) ||
         error.message.toLowerCase().contains('timed out')) {
+      // HttpClient.connectionTimeout ends a slow connection this way too.
+      if (!connected) return _connectTimeoutError(connectLimit, error);
       return DeviceHttpException(
         DeviceHttpErrorCode.timeout,
         "The device at $_hostHeader didn't answer in time.",
