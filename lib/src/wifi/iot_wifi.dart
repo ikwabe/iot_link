@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../../iot_link_platform_interface.dart';
-import '../errors.dart';
-import '../permission_status.dart';
+import 'package:iot_link/iot_link_platform_interface.dart';
+import 'package:iot_link/src/errors.dart';
+import 'package:iot_link/src/permission_status.dart';
 import 'wifi_models.dart';
 import 'wifi_utils.dart';
 
